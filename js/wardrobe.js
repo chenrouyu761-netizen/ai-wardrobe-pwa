@@ -37,6 +37,7 @@ export class WardrobeController {
     // Add-item draft state
     this.draft = {
       blob: null,
+      baseCanvas: null,
       previewUrl: null,
       width: 0,
       height: 0,
@@ -46,6 +47,7 @@ export class WardrobeController {
       category: '上衣',
       seasons: ['春', '秋'],
     };
+    this.reprocessTimer = null;
 
     this.editingItemId = null;
   }
@@ -208,6 +210,27 @@ export class WardrobeController {
     cameraInput?.addEventListener('change', handleFile);
     albumInput?.addEventListener('change', handleFile);
 
+    // Live cutout tuning controls (mode, sensitivity slider, wrinkle smoothing)
+    const triggerReprocess = () => {
+      if (!this.draft.baseCanvas) return;
+      clearTimeout(this.reprocessTimer);
+      this.reprocessTimer = setTimeout(() => {
+        this.processSelectedFile(this.draft.baseCanvas, true);
+      }, 90);
+    };
+    document.getElementById('cutoutModeSelect')?.addEventListener('change', () => {
+      const mode = document.getElementById('cutoutModeSelect')?.value || 'smart';
+      const tuneRow = document.getElementById('cutoutSensitivityWrap');
+      if (tuneRow) tuneRow.style.display = mode === 'smart' ? 'flex' : 'none';
+      triggerReprocess();
+    });
+    document.getElementById('cutoutSensitivitySlider')?.addEventListener('input', (e) => {
+      const valEl = document.getElementById('cutoutSensitivityVal');
+      if (valEl) valEl.textContent = e.target.value;
+      triggerReprocess();
+    });
+    document.getElementById('smoothWrinklesToggle')?.addEventListener('change', triggerReprocess);
+
     // Save new garment
     document.getElementById('saveGarmentBtn')?.addEventListener('click', () => this.saveDraftGarment());
 
@@ -262,6 +285,7 @@ export class WardrobeController {
     if (this.draft.previewUrl) URL.revokeObjectURL(this.draft.previewUrl);
     this.draft = {
       blob: null,
+      baseCanvas: null,
       previewUrl: null,
       width: 0,
       height: 0,
@@ -290,19 +314,23 @@ export class WardrobeController {
     this.renderAddModalButtons();
   }
 
-  async processSelectedFile(file) {
-    const skipBg = document.getElementById('skipBgRemovalToggle')?.checked ?? false;
+  async processSelectedFile(fileOrCanvas, isLiveTune = false) {
+    const mode = document.getElementById('cutoutModeSelect')?.value || 'smart';
+    const sensitivity = Number(document.getElementById('cutoutSensitivitySlider')?.value) || 38;
+    const smoothWrinkles = document.getElementById('smoothWrinklesToggle')?.checked ?? true;
     const progressWrap = document.getElementById('processProgressWrap');
     const progressBar = document.getElementById('processProgressBar');
     const progressText = document.getElementById('processProgressText');
     const saveBtn = document.getElementById('saveGarmentBtn');
 
-    progressWrap?.classList.add('visible');
+    if (!isLiveTune) progressWrap?.classList.add('visible');
     if (saveBtn) saveBtn.disabled = true;
 
     try {
-      const result = await processGarmentImage(file, {
-        skipBgRemoval: skipBg,
+      const result = await processGarmentImage(fileOrCanvas, {
+        mode,
+        sensitivity,
+        smoothWrinkles,
         onProgress: (pct, msg) => {
           if (progressBar) progressBar.style.width = `${pct}%`;
           if (progressText) progressText.textContent = `${msg} (${pct}%)`;
@@ -311,6 +339,7 @@ export class WardrobeController {
 
       if (this.draft.previewUrl) URL.revokeObjectURL(this.draft.previewUrl);
       this.draft.blob = result.blob;
+      this.draft.baseCanvas = result.baseCanvas;
       this.draft.previewUrl = URL.createObjectURL(result.blob);
       this.draft.width = result.width;
       this.draft.height = result.height;
@@ -334,20 +363,15 @@ export class WardrobeController {
       colorBadge?.classList.add('visible');
 
       this.renderAddModalButtons();
-
-      if (result.fallbackReason) {
-        this.onToast(result.fallbackReason);
-      } else if (result.bgRemoved) {
-        this.onToast('AI 抠图与自动识色完成 ✨');
-      } else {
-        this.onToast('极速压缩与自动识色完成 ⚡');
+      if (!isLiveTune && result.statusNote) {
+        this.onToast(result.statusNote);
       }
     } catch (err) {
       console.error(err);
-      this.onToast('图片处理失败，请开启“跳过抠图”重试');
+      this.onToast('图片处理失败，请重试');
     } finally {
       if (saveBtn) saveBtn.disabled = false;
-      setTimeout(() => progressWrap?.classList.remove('visible'), 900);
+      if (!isLiveTune) setTimeout(() => progressWrap?.classList.remove('visible'), 700);
     }
   }
 

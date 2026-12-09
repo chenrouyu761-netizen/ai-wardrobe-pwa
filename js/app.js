@@ -73,9 +73,11 @@ async function bootstrap() {
     document.querySelectorAll('.tab-bar-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tabName);
     });
-    // Trigger chart resize/refresh when entering stats
+    // Trigger chart resize/refresh when entering stats, or 3D canvas resize on tryon
     if (tabName === 'stats' && statsCtrl) {
       statsCtrl.refresh();
+    } else if (tabName === 'tryon' && tryOnCtrl) {
+      tryOnCtrl.onTabActivated();
     }
   };
 

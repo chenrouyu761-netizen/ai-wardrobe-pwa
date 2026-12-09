@@ -1,8 +1,8 @@
 /**
  * js/tryon.js
- * Tab 2: Parametric Mannequin Try-On Stage & Layered Outfit Drawer.
- * Supports real-time body sliders, single-finger drag, two-finger pinch zoom,
- * fine-tune scale slider, random outfit generation, and OOTD saving.
+ * Tab 2: Front-Facing 3D Fashion Avatar Stage (Three.js WebGL) + Layered Outfit Drawer.
+ * Supports real-time 3D body morphing, 3D curved garment wrapping, tap raycasting,
+ * single-finger drag, two-finger pinch zoom, scale slider, random outfit, and 3D OOTD snapshots.
  */
 
 import {
@@ -13,15 +13,10 @@ import {
   incrementWearCount,
 } from './db.js';
 import {
-  STAGE_W,
-  STAGE_H,
   SKIN_TONES,
   DEFAULT_MANNEQUIN_CONFIG,
-  computeBodyMetrics,
-  renderMannequinSVG,
-  getLayerAnchor,
-  composeOutfitSnapshot,
-} from './mannequin.js';
+  Mannequin3DStage,
+} from './mannequin3d.js';
 
 export const TRYON_SLOTS = [
   { key: 'top', label: '内搭/上衣', categories: ['上衣'] },
@@ -43,11 +38,10 @@ export class TryOnController {
     this.config = { ...DEFAULT_MANNEQUIN_CONFIG };
     this.activeSlotTab = 'top';
     this.selectedLayerSlot = null;
-
-    // { top: { itemId, offsetX, offsetY, scale }, ... }
     this.activeLayers = {};
 
-    // Gesture state
+    this.stage3D = null;
+    this.stageReady = false;
     this.gesture = null;
     this.saveConfigTimer = null;
     this.bodyPanelOpen = false;
@@ -62,8 +56,34 @@ export class TryOnController {
     this.renderSkinSwatches();
     this.syncBodyControlsUI();
     await this.refreshItems();
-    this.renderStage();
-    this.renderDrawer();
+    await this.init3DStage();
+  }
+
+  async init3DStage() {
+    const host = document.getElementById('mannequin3DHost');
+    const loadingEl = document.getElementById('stage3DLoading');
+    if (!host) return;
+
+    try {
+      this.stage3D = new Mannequin3DStage(host);
+      this.stage3D.config = { ...this.config };
+      await this.stage3D.init();
+      this.stageReady = true;
+      if (loadingEl) loadingEl.style.display = 'none';
+      this.bind3DStageGestures(host);
+      await this.sync3DGarments();
+    } catch (err) {
+      console.error('3D stage init failed:', err);
+      if (loadingEl) {
+        loadingEl.textContent = '3D 模特引擎加载失败，请检查网络后刷新页面';
+      }
+    }
+  }
+
+  onTabActivated() {
+    if (this.stage3D && this.stageReady) {
+      requestAnimationFrame(() => this.stage3D.handleResize());
+    }
   }
 
   async refreshItems() {
@@ -79,7 +99,6 @@ export class TryOnController {
       }
     }
 
-    // Cleanup deleted items from cache & active layers
     for (const [id, url] of this.objectUrls.entries()) {
       if (!validIds.has(id)) {
         URL.revokeObjectURL(url);
@@ -93,41 +112,44 @@ export class TryOnController {
       }
     }
 
-    this.renderStage();
+    await this.sync3DGarments();
     this.renderDrawer();
   }
 
+  async sync3DGarments() {
+    if (!this.stage3D || !this.stageReady) return;
+    await this.stage3D.syncGarments(this.activeLayers, this.itemsById, this.selectedLayerSlot);
+    this.updateSelectionUI();
+  }
+
   bindStaticEvents() {
-    // Gender segmented toggle
     document.querySelectorAll('[data-gender-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const gender = btn.dataset.genderBtn;
         if (this.config.gender === gender) return;
         this.config.gender = gender;
-        // Adjust sensible default height/weight subtly if user hasn't customized heavily
         this.syncBodyControlsUI();
-        this.renderStage();
+        this.rebuild3DAvatar();
         this.scheduleSaveConfig();
       });
     });
 
-    // Body tuning drawer toggle
     const toggleBtn = document.getElementById('toggleBodyPanelBtn');
     const bodyPanel = document.getElementById('bodyParamsPanel');
     toggleBtn?.addEventListener('click', () => {
       this.bodyPanelOpen = !this.bodyPanelOpen;
       bodyPanel.classList.toggle('open', this.bodyPanelOpen);
       toggleBtn.classList.toggle('active', this.bodyPanelOpen);
+      setTimeout(() => this.stage3D?.handleResize(), 60);
     });
 
-    // Sliders
     const bindSlider = (id, key, parseFn = Number) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('input', () => {
         this.config[key] = parseFn(el.value);
         this.syncBodyControlsUI();
-        this.renderStage();
+        this.rebuild3DAvatar();
         this.scheduleSaveConfig();
       });
     };
@@ -135,54 +157,40 @@ export class TryOnController {
     bindSlider('sliderWeight', 'weight', Number);
     bindSlider('sliderShoulder', 'shoulderRatio', (v) => Number(v) / 100);
 
-    // Random outfit & Save OOTD & Clear
     document.getElementById('btnRandomOutfit')?.addEventListener('click', () => this.randomizeOutfit());
     document.getElementById('btnSaveOOTD')?.addEventListener('click', () => this.openSaveOOTDModal());
-    document.getElementById('btnClearOutfit')?.addEventListener('click', () => {
+    document.getElementById('btnClearOutfit')?.addEventListener('click', async () => {
       this.activeLayers = {};
       this.selectedLayerSlot = null;
-      this.renderStage();
+      await this.sync3DGarments();
       this.renderDrawer();
-      this.onToast('已清空模特穿搭');
+      this.onToast('已清空 3D 模特穿搭');
     });
 
-    // Layer micro-adjust bar
     const layerScaleInput = document.getElementById('layerScaleSlider');
-    layerScaleInput?.addEventListener('input', () => {
+    layerScaleInput?.addEventListener('input', async () => {
       if (!this.selectedLayerSlot || !this.activeLayers[this.selectedLayerSlot]) return;
       this.activeLayers[this.selectedLayerSlot].scale = Number(layerScaleInput.value) / 100;
       document.getElementById('layerScaleVal').textContent = `${layerScaleInput.value}%`;
-      this.updateGarmentLayerDOM(this.selectedLayerSlot);
+      await this.sync3DGarments();
     });
 
-    document.getElementById('btnResetLayer')?.addEventListener('click', () => {
+    document.getElementById('btnResetLayer')?.addEventListener('click', async () => {
       if (!this.selectedLayerSlot || !this.activeLayers[this.selectedLayerSlot]) return;
       this.activeLayers[this.selectedLayerSlot].offsetX = 0;
       this.activeLayers[this.selectedLayerSlot].offsetY = 0;
       this.activeLayers[this.selectedLayerSlot].scale = 1;
-      this.renderStage();
+      await this.sync3DGarments();
     });
 
-    document.getElementById('btnRemoveLayer')?.addEventListener('click', () => {
+    document.getElementById('btnRemoveLayer')?.addEventListener('click', async () => {
       if (!this.selectedLayerSlot) return;
       delete this.activeLayers[this.selectedLayerSlot];
       this.selectedLayerSlot = null;
-      this.renderStage();
+      await this.sync3DGarments();
       this.renderDrawer();
     });
 
-    // Click empty stage area to deselect layer
-    const stageEl = document.getElementById('mannequinStage');
-    stageEl?.addEventListener('click', (e) => {
-      if (!e.target.closest('.garment-layer')) {
-        if (this.selectedLayerSlot) {
-          this.selectedLayerSlot = null;
-          this.updateSelectionUI();
-        }
-      }
-    });
-
-    // Slot tabs in lower drawer
     document.querySelectorAll('[data-tryon-slot]').forEach((tab) => {
       tab.addEventListener('click', () => {
         this.activeSlotTab = tab.dataset.tryonSlot;
@@ -193,10 +201,135 @@ export class TryOnController {
       });
     });
 
-    // Save OOTD modal confirm
     document.getElementById('confirmSaveOotdBtn')?.addEventListener('click', () => this.confirmSaveOOTD());
     document.getElementById('closeOotdModalBtn')?.addEventListener('click', () => {
       document.getElementById('saveOotdModal')?.classList.remove('open');
+    });
+  }
+
+  rebuild3DAvatar() {
+    if (!this.stage3D || !this.stageReady) return;
+    this.stage3D.rebuildAvatar(this.config);
+    this.sync3DGarments();
+  }
+
+  bind3DStageGestures(host) {
+    // Touch drag & pinch on 3D garment shells
+    host.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!this.stage3D) return;
+        const hitSlot = this.stage3D.pickGarmentAtClientPoint(
+          e.touches[0].clientX,
+          e.touches[0].clientY
+        );
+        if (hitSlot) {
+          this.selectedLayerSlot = hitSlot;
+          this.sync3DGarments();
+        } else if (e.touches.length === 1 && !this.selectedLayerSlot) {
+          return;
+        }
+
+        const slot = hitSlot || this.selectedLayerSlot;
+        const layer = slot ? this.activeLayers[slot] : null;
+        if (!layer) return;
+
+        if (e.touches.length === 1) {
+          this.gesture = {
+            mode: 'drag',
+            slot,
+            startX: e.touches[0].clientX,
+            startY: e.touches[0].clientY,
+            origX: layer.offsetX || 0,
+            origY: layer.offsetY || 0,
+          };
+        } else if (e.touches.length === 2) {
+          const dist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          this.gesture = {
+            mode: 'pinch',
+            slot,
+            startDist: Math.max(10, dist),
+            origScale: layer.scale || 1,
+          };
+        }
+      },
+      { passive: true }
+    );
+
+    host.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!this.gesture) return;
+        const layer = this.activeLayers[this.gesture.slot];
+        if (!layer) return;
+        e.preventDefault();
+
+        if (this.gesture.mode === 'drag' && e.touches.length === 1) {
+          const dx = e.touches[0].clientX - this.gesture.startX;
+          const dy = e.touches[0].clientY - this.gesture.startY;
+          layer.offsetX = Math.max(-90, Math.min(90, this.gesture.origX + dx * 0.65));
+          layer.offsetY = Math.max(-120, Math.min(120, this.gesture.origY + dy * 0.65));
+          this.sync3DGarments();
+        } else if (e.touches.length === 2) {
+          const dist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          if (this.gesture.mode !== 'pinch') {
+            this.gesture = {
+              mode: 'pinch',
+              slot: this.gesture.slot,
+              startDist: Math.max(10, dist),
+              origScale: layer.scale || 1,
+            };
+          } else {
+            layer.scale = Math.max(0.55, Math.min(1.85, this.gesture.origScale * (dist / this.gesture.startDist)));
+            this.sync3DGarments();
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    host.addEventListener('touchend', () => {
+      this.gesture = null;
+    });
+
+    // Mouse fallback for desktop preview
+    host.addEventListener('mousedown', (e) => {
+      if (!this.stage3D) return;
+      const hitSlot = this.stage3D.pickGarmentAtClientPoint(e.clientX, e.clientY);
+      if (!hitSlot) {
+        if (this.selectedLayerSlot) {
+          this.selectedLayerSlot = null;
+          this.sync3DGarments();
+        }
+        return;
+      }
+      this.selectedLayerSlot = hitSlot;
+      this.sync3DGarments();
+      const layer = this.activeLayers[hitSlot];
+      if (!layer) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = layer.offsetX || 0;
+      const origY = layer.offsetY || 0;
+
+      const onMove = (me) => {
+        layer.offsetX = Math.max(-90, Math.min(90, origX + (me.clientX - startX) * 0.65));
+        layer.offsetY = Math.max(-120, Math.min(120, origY + (me.clientY - startY) * 0.65));
+        this.sync3DGarments();
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
     });
   }
 
@@ -209,7 +342,7 @@ export class TryOnController {
         class="skin-swatch ${this.config.skinTone === tone.id ? 'active' : ''}"
         data-skin="${tone.id}"
         title="${tone.name}"
-        style="background:${tone.fill}; border-color:${tone.stroke}">
+        style="background:${tone.fill}; border-color:${tone.shade}">
         <span class="sr-only">${tone.name}</span>
       </button>
     `
@@ -219,7 +352,7 @@ export class TryOnController {
       btn.addEventListener('click', () => {
         this.config.skinTone = btn.dataset.skin;
         this.renderSkinSwatches();
-        this.renderStage();
+        this.rebuild3DAvatar();
         this.scheduleSaveConfig();
       });
     });
@@ -229,7 +362,6 @@ export class TryOnController {
     document.querySelectorAll('[data-gender-btn]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.genderBtn === this.config.gender);
     });
-
     const hEl = document.getElementById('sliderHeight');
     const wEl = document.getElementById('sliderWeight');
     const sEl = document.getElementById('sliderShoulder');
@@ -244,9 +376,7 @@ export class TryOnController {
     if (hVal) hVal.textContent = `${this.config.height} cm`;
     if (wVal) wVal.textContent = `${this.config.weight} kg`;
     if (sVal) sVal.textContent = `${Math.round(this.config.shoulderRatio * 100)}%`;
-    if (summary) {
-      summary.textContent = `${this.config.height}cm · ${this.config.weight}kg`;
-    }
+    if (summary) summary.textContent = `${this.config.height}cm · ${this.config.weight}kg`;
   }
 
   scheduleSaveConfig() {
@@ -256,75 +386,7 @@ export class TryOnController {
     }, 300);
   }
 
-  renderStage() {
-    const svgHost = document.getElementById('mannequinSvgHost');
-    const layersHost = document.getElementById('garmentLayersHost');
-    if (!svgHost || !layersHost) return;
-
-    svgHost.innerHTML = renderMannequinSVG(this.config);
-
-    // Render active garment layers
-    layersHost.innerHTML = '';
-    const metrics = computeBodyMetrics(this.config);
-
-    for (const slot of ['shoes', 'bottom', 'top', 'outerwear', 'accessory']) {
-      const layer = this.activeLayers[slot];
-      if (!layer || !layer.itemId) continue;
-      const item = this.itemsById.get(layer.itemId);
-      if (!item) continue;
-
-      const url = this.objectUrls.get(item.id);
-      if (!url) continue;
-
-      const anchor = getLayerAnchor(slot, metrics, item.category);
-      const el = document.createElement('div');
-      el.className = `garment-layer ${this.selectedLayerSlot === slot ? 'selected' : ''}`;
-      el.dataset.slot = slot;
-      el.style.zIndex = String(anchor.zIndex);
-
-      const img = document.createElement('img');
-      img.src = url;
-      img.alt = item.name;
-      img.draggable = false;
-      el.appendChild(img);
-
-      layersHost.appendChild(el);
-      this.applyLayerTransform(el, anchor, layer);
-      this.bindLayerGestures(el, slot);
-    }
-
-    this.updateSelectionUI();
-  }
-
-  applyLayerTransform(el, anchor, layer) {
-    const userScale = layer.scale || 1;
-    const cx = anchor.cx + (layer.offsetX || 0);
-    const cy = anchor.cy + (layer.offsetY || 0);
-    const w = anchor.width * userScale;
-    const h = anchor.height * userScale;
-
-    el.style.left = `${(cx / STAGE_W) * 100}%`;
-    el.style.top = `${(cy / STAGE_H) * 100}%`;
-    el.style.width = `${(w / STAGE_W) * 100}%`;
-    el.style.maxHeight = `${((h * 1.28) / STAGE_H) * 100}%`;
-  }
-
-  updateGarmentLayerDOM(slot) {
-    const el = document.querySelector(`.garment-layer[data-slot="${slot}"]`);
-    const layer = this.activeLayers[slot];
-    if (!el || !layer) return;
-    const item = this.itemsById.get(layer.itemId);
-    if (!item) return;
-    const metrics = computeBodyMetrics(this.config);
-    const anchor = getLayerAnchor(slot, metrics, item.category);
-    this.applyLayerTransform(el, anchor, layer);
-  }
-
   updateSelectionUI() {
-    document.querySelectorAll('.garment-layer').forEach((el) => {
-      el.classList.toggle('selected', el.dataset.slot === this.selectedLayerSlot);
-    });
-
     const bar = document.getElementById('layerAdjustBar');
     if (!bar) return;
 
@@ -343,124 +405,6 @@ export class TryOnController {
     }
   }
 
-  bindLayerGestures(el, slot) {
-    const stageEl = document.getElementById('mannequinStage');
-
-    const getStageScale = () => {
-      const rect = stageEl.getBoundingClientRect();
-      return {
-        sx: STAGE_W / Math.max(1, rect.width),
-        sy: STAGE_H / Math.max(1, rect.height),
-      };
-    };
-
-    // Touch events (iPhone Safari native single-finger drag + two-finger pinch zoom)
-    el.addEventListener(
-      'touchstart',
-      (e) => {
-        e.stopPropagation();
-        this.selectedLayerSlot = slot;
-        this.updateSelectionUI();
-
-        const layer = this.activeLayers[slot];
-        if (!layer) return;
-
-        if (e.touches.length === 1) {
-          this.gesture = {
-            mode: 'drag',
-            slot,
-            startX: e.touches[0].clientX,
-            startY: e.touches[0].clientY,
-            origOffsetX: layer.offsetX || 0,
-            origOffsetY: layer.offsetY || 0,
-          };
-        } else if (e.touches.length === 2) {
-          const dist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-          );
-          this.gesture = {
-            mode: 'pinch',
-            slot,
-            startDist: Math.max(10, dist),
-            origScale: layer.scale || 1,
-          };
-        }
-      },
-      { passive: true }
-    );
-
-    el.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!this.gesture || this.gesture.slot !== slot) return;
-        e.preventDefault();
-        const layer = this.activeLayers[slot];
-        if (!layer) return;
-
-        if (this.gesture.mode === 'drag' && e.touches.length === 1) {
-          const { sx, sy } = getStageScale();
-          const dx = (e.touches[0].clientX - this.gesture.startX) * sx;
-          const dy = (e.touches[0].clientY - this.gesture.startY) * sy;
-          layer.offsetX = Math.max(-90, Math.min(90, this.gesture.origOffsetX + dx));
-          layer.offsetY = Math.max(-120, Math.min(120, this.gesture.origOffsetY + dy));
-          this.updateGarmentLayerDOM(slot);
-        } else if (e.touches.length === 2) {
-          const dist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-          );
-          if (this.gesture.mode !== 'pinch') {
-            this.gesture = {
-              mode: 'pinch',
-              slot,
-              startDist: Math.max(10, dist),
-              origScale: layer.scale || 1,
-            };
-          } else {
-            const nextScale = Math.max(0.55, Math.min(1.85, this.gesture.origScale * (dist / this.gesture.startDist)));
-            layer.scale = nextScale;
-            this.updateGarmentLayerDOM(slot);
-            this.updateSelectionUI();
-          }
-        }
-      },
-      { passive: false }
-    );
-
-    el.addEventListener('touchend', () => {
-      this.gesture = null;
-    });
-
-    // Mouse / Pointer drag fallback for desktop testing
-    el.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.selectedLayerSlot = slot;
-      this.updateSelectionUI();
-      const layer = this.activeLayers[slot];
-      if (!layer) return;
-
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const origX = layer.offsetX || 0;
-      const origY = layer.offsetY || 0;
-      const { sx, sy } = getStageScale();
-
-      const onMove = (me) => {
-        layer.offsetX = Math.max(-90, Math.min(90, origX + (me.clientX - startX) * sx));
-        layer.offsetY = Math.max(-120, Math.min(120, origY + (me.clientY - startY) * sy));
-        this.updateGarmentLayerDOM(slot);
-      };
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    });
-  }
-
   renderDrawer() {
     const grid = document.getElementById('tryonDrawerGrid');
     if (!grid) return;
@@ -472,14 +416,13 @@ export class TryOnController {
       grid.innerHTML = `
         <div class="drawer-empty">
           <p>暂无「${slotMeta.label}」单品</p>
-          <span>去「我的衣橱」拍照入库或加载示例衣橱即可试穿</span>
+          <span>去「我的衣橱」拍照入库或加载示例衣橱即可 3D 试穿</span>
         </div>
       `;
       return;
     }
 
     const currentWornId = this.activeLayers[slotMeta.key]?.itemId || null;
-
     grid.innerHTML = matching
       .map((item) => {
         const url = this.objectUrls.get(item.id) || '';
@@ -488,7 +431,7 @@ export class TryOnController {
           <button type="button" class="drawer-item-card ${isWorn ? 'worn' : ''}" data-wear-id="${item.id}" data-wear-slot="${slotMeta.key}">
             <div class="drawer-item-thumb">
               <img src="${url}" alt="${escapeHtml(item.name)}" loading="lazy"/>
-              ${isWorn ? '<span class="worn-badge">试穿中</span>' : ''}
+              ${isWorn ? '<span class="worn-badge">3D穿戴中</span>' : ''}
             </div>
             <div class="drawer-item-name">${escapeHtml(item.name)}</div>
           </button>
@@ -498,34 +441,24 @@ export class TryOnController {
 
     grid.querySelectorAll('.drawer-item-card').forEach((card) => {
       card.addEventListener('click', () => {
-        const itemId = card.dataset.wearId;
-        const slot = card.dataset.wearSlot;
-        this.toggleGarment(slot, itemId);
+        this.toggleGarment(card.dataset.wearSlot, card.dataset.wearId);
       });
     });
   }
 
-  toggleGarment(slot, itemId) {
+  async toggleGarment(slot, itemId) {
     if (this.activeLayers[slot]?.itemId === itemId) {
       delete this.activeLayers[slot];
       if (this.selectedLayerSlot === slot) this.selectedLayerSlot = null;
     } else {
-      this.activeLayers[slot] = {
-        itemId,
-        offsetX: 0,
-        offsetY: 0,
-        scale: 1,
-      };
+      this.activeLayers[slot] = { itemId, offsetX: 0, offsetY: 0, scale: 1 };
       this.selectedLayerSlot = slot;
     }
-    this.renderStage();
+    await this.sync3DGarments();
     this.renderDrawer();
   }
 
-  /**
-   * Apply a list of item IDs onto the mannequin (used by Stats recommendations or OOTD replay).
-   */
-  applyOutfitItems(itemIds, savedLayers = null) {
+  async applyOutfitItems(itemIds, savedLayers = null) {
     this.activeLayers = {};
     this.selectedLayerSlot = null;
 
@@ -546,20 +479,18 @@ export class TryOnController {
       }
     }
 
-    this.renderStage();
+    await this.sync3DGarments();
     this.renderDrawer();
   }
 
-  randomizeOutfit() {
+  async randomizeOutfit() {
     if (this.items.length === 0) {
       this.onToast('衣橱还是空的，先去添加衣物吧');
       return;
     }
-
     const pick = (cats) => {
       const pool = this.items.filter((i) => cats.includes(i.category));
-      if (pool.length === 0) return null;
-      return pool[Math.floor(Math.random() * pool.length)];
+      return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
     };
 
     const nextLayers = {};
@@ -575,48 +506,47 @@ export class TryOnController {
     if (shoes) nextLayers.shoes = { itemId: shoes.id, offsetX: 0, offsetY: 0, scale: 1 };
     if (acc) nextLayers.accessory = { itemId: acc.id, offsetX: 0, offsetY: 0, scale: 1 };
 
-    if (Object.keys(nextLayers).length === 0) {
-      this.onToast('请先添加至少一件衣物');
-      return;
-    }
-
     this.activeLayers = nextLayers;
     this.selectedLayerSlot = null;
-    this.renderStage();
+    await this.sync3DGarments();
     this.renderDrawer();
-    this.onToast('已为你生成一套随机搭配 ✨');
+    this.onToast('已为你生成一套 3D 随机搭配 ✨');
   }
 
   openSaveOOTDModal() {
-    const wornCount = Object.keys(this.activeLayers).length;
-    if (wornCount === 0) {
-      this.onToast('请先为模特穿上一件衣物再保存');
+    if (Object.keys(this.activeLayers).length === 0) {
+      this.onToast('请先为 3D 模特穿上一件衣物再保存');
       return;
     }
-    const modal = document.getElementById('saveOotdModal');
     const dateInput = document.getElementById('ootdDateInput');
     const nameInput = document.getElementById('ootdNameInput');
     if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
     if (nameInput) nameInput.value = '';
-    modal?.classList.add('open');
+    document.getElementById('saveOotdModal')?.classList.add('open');
   }
 
   async confirmSaveOOTD() {
     const btn = document.getElementById('confirmSaveOotdBtn');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '生成穿搭卡片中...';
+      btn.textContent = '渲染 3D 穿搭图中...';
     }
     try {
-      const name = document.getElementById('ootdNameInput')?.value.trim() || '今日 OOTD';
+      const name = document.getElementById('ootdNameInput')?.value.trim() || '今日 3D OOTD';
       const date = document.getElementById('ootdDateInput')?.value || new Date().toISOString().slice(0, 10);
       const tempRange = document.getElementById('ootdTempSelect')?.value || '18-25°C';
       const city = document.getElementById('ootdCitySelect')?.value || '广州';
       const markWorn = document.getElementById('ootdMarkWornCheck')?.checked ?? true;
 
-      const snapshotBlob = await composeOutfitSnapshot(this.config, this.activeLayers, this.itemsById);
-      const itemIds = Object.values(this.activeLayers).map((l) => l.itemId);
+      // Temporarily clear selection border for clean snapshot
+      const prevSel = this.selectedLayerSlot;
+      this.selectedLayerSlot = null;
+      await this.sync3DGarments();
+      const snapshotBlob = await this.stage3D.captureSnapshotBlob();
+      this.selectedLayerSlot = prevSel;
+      await this.sync3DGarments();
 
+      const itemIds = Object.values(this.activeLayers).map((l) => l.itemId);
       await saveOOTD({
         name,
         date,
@@ -633,7 +563,7 @@ export class TryOnController {
       }
 
       document.getElementById('saveOotdModal')?.classList.remove('open');
-      this.onToast('已保存为今日穿搭 (OOTD) 🎉');
+      this.onToast('已保存为今日 3D 穿搭 (OOTD) 🎉');
       await this.onDataChanged();
     } catch (err) {
       console.error(err);

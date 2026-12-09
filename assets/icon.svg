@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1C1C1E"/>
+      <stop offset="100%" stop-color="#3A3A3C"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F5D7B2"/>
+      <stop offset="100%" stop-color="#D4A373"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- Hanger hook -->
+  <path d="M256 118 C256 96, 282 86, 292 104 C300 118, 286 134, 266 144 C258 148, 256 156, 256 168"
+        fill="none" stroke="url(#accent)" stroke-width="18" stroke-linecap="round"/>
+  <!-- Hanger shoulders -->
+  <path d="M256 168 L112 262 C98 271, 104 292, 121 292 L391 292 C408 292, 414 271, 400 262 Z"
+        fill="none" stroke="url(#accent)" stroke-width="18" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- Minimalist garment silhouette -->
+  <path d="M162 292 L162 390 C162 404, 174 414, 188 414 L324 414 C338 414, 350 404, 350 390 L350 292"
+        fill="url(#accent)" fill-opacity="0.16" stroke="url(#accent)" stroke-width="14" stroke-linejoin="round"/>
+  <!-- AI Sparkle -->
+  <path d="M376 132 L384 156 L408 164 L384 172 L376 196 L368 172 L344 164 L368 156 Z" fill="#F5D7B2"/>
+</svg>

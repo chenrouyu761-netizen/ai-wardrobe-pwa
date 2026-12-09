@@ -105,12 +105,12 @@
         </div>
       </div>
 
-      <!-- Upper Half: Parametric Mannequin Stage -->
+      <!-- Upper Half: Front-Facing 3D Fashion Avatar Stage (Three.js WebGL) -->
       <div class="mannequin-stage-wrap">
-        <div id="mannequinStage" class="mannequin-stage">
-          <div id="mannequinSvgHost" class="mannequin-svg-host"></div>
-          <div id="garmentLayersHost" class="garment-layers-host"></div>
+        <div id="mannequin3DHost" class="mannequin-3d-host">
+          <div id="stage3DLoading" class="stage-3d-loading">正在加载 3D 精致正面模特...</div>
         </div>
+        <span class="front-view-badge">3D 正面视图</span>
 
         <!-- Stage Quick Action Pills -->
         <div class="stage-floating-actions">
@@ -293,14 +293,33 @@
           </div>
         </div>
 
-        <!-- Fast Fallback Switch -->
-        <label class="ios-switch-row">
-          <div>
-            <strong>跳过抠图 / 极速原图压缩</strong>
-            <small>老款手机或离线时开启，处理更快不卡顿</small>
+        <!-- Cutout Mode & Live Fine-Tuning -->
+        <div class="cutout-controls-box">
+          <div class="form-field">
+            <label for="cutoutModeSelect">自动抠图模式（纯色/床单/墙面背景推荐极速本地）</label>
+            <select id="cutoutModeSelect" class="ios-select">
+              <option value="smart" selected>⚡ 极速本地智能抠图（推荐 · 离线0.3秒必出图）</option>
+              <option value="ai">✨ AI 深度抠图（复杂背景 · 需联网，失败自动切本地）</option>
+              <option value="raw">🖼️ 跳过抠图（仅压缩原图）</option>
+            </select>
           </div>
-          <input type="checkbox" id="skipBgRemovalToggle" class="ios-switch" />
-        </label>
+
+          <div id="cutoutSensitivityWrap" class="slider-row">
+            <div class="slider-label">
+              <span>抠图精细度（拖动可实时微调边缘）</span>
+              <strong id="cutoutSensitivityVal">38</strong>
+            </div>
+            <input type="range" id="cutoutSensitivitySlider" min="15" max="85" step="1" value="38" />
+          </div>
+
+          <label class="ios-switch-row">
+            <div>
+              <strong>自动柔化褶皱与光影整理</strong>
+              <small>智能平缓衣物折痕阴影，让拍出的衣服更平整透亮</small>
+            </div>
+            <input type="checkbox" id="smoothWrinklesToggle" class="ios-switch" checked />
+          </label>
+        </div>
 
         <!-- Camera / Album Big Buttons -->
         <div class="dual-btn-row">

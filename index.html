@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>AI 智能衣橱 · 虚拟试穿</title>
+
+  <!-- PWA & iOS Safari Fullscreen Meta -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#F5F5F7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="AI智能衣橱" />
+  <meta name="format-detection" content="telephone=no" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+
+  <link rel="stylesheet" href="./css/style.css" />
+  <!-- Chart.js CDN (cached by Service Worker for offline use) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- iOS Safari Add-to-Home-Screen Banner (shown only in Safari non-standalone mode) -->
+    <div id="iosInstallBanner" class="ios-install-banner">
+      <div class="ios-banner-text">
+        <strong>添加到主屏幕</strong>：点底部 <span>分享</span> → <span>添加到主屏幕</span>，即可全屏离线使用
+      </div>
+      <button type="button" id="dismissIosBanner" class="ios-banner-close" aria-label="关闭提示">✕</button>
+    </div>
+
+    <!-- ==================== TAB 1: 我的衣橱 ==================== -->
+    <section class="tab-view active" data-tab-view="wardrobe" aria-label="我的衣橱">
+      <header class="ios-header">
+        <div class="header-left">
+          <h1>我的衣橱</h1>
+          <span id="wardrobeCountBadge" class="count-badge">0 件单品</span>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="openBackupBtn" class="icon-pill-btn" title="数据备份与恢复">
+            <span>备份</span>
+          </button>
+          <button type="button" id="topAddGarmentBtn" class="icon-pill-btn primary">
+            <span>+ 入库</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="scroll-body">
+        <!-- Filters -->
+        <div class="filters-card">
+          <div id="filterCategoryRow" class="pill-scroll-row" aria-label="按品类筛选"></div>
+          <div id="filterSeasonRow" class="pill-scroll-row" aria-label="按季节筛选"></div>
+          <div id="filterColorRow" class="pill-scroll-row" aria-label="按色系筛选"></div>
+        </div>
+
+        <!-- Wardrobe Grid -->
+        <div id="wardrobeGrid" class="wardrobe-grid"></div>
+      </div>
+
+      <!-- Floating Camera Action Button -->
+      <button type="button" id="fabAddGarment" class="fab-camera-btn" aria-label="一键拍照入库">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <span>拍照入库</span>
+      </button>
+    </section>
+
+    <!-- ==================== TAB 2: 模特试穿台 ==================== -->
+    <section class="tab-view tryon-view" data-tab-view="tryon" aria-label="模特试穿台">
+      <header class="ios-header compact">
+        <div class="segmented-control" role="group" aria-label="模特性别">
+          <button type="button" class="seg-btn active" data-gender-btn="female">女模</button>
+          <button type="button" class="seg-btn" data-gender-btn="male">男模</button>
+        </div>
+
+        <button type="button" id="toggleBodyPanelBtn" class="icon-pill-btn">
+          <span id="bodySummaryLabel">165cm · 52kg</span>
+          <span class="chevron">▾</span>
+        </button>
+
+        <button type="button" id="btnClearOutfit" class="icon-pill-btn ghost">清空</button>
+      </header>
+
+      <!-- Collapsible Body Parameters Panel -->
+      <div id="bodyParamsPanel" class="body-params-panel">
+        <div class="slider-row">
+          <div class="slider-label"><span>身高</span><strong id="valHeight">165 cm</strong></div>
+          <input type="range" id="sliderHeight" min="150" max="195" step="1" value="165" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>体重</span><strong id="valWeight">52 kg</strong></div>
+          <input type="range" id="sliderWeight" min="40" max="100" step="1" value="52" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>肩宽比例</span><strong id="valShoulder">100%</strong></div>
+          <input type="range" id="sliderShoulder" min="85" max="118" step="1" value="100" />
+        </div>
+        <div class="skin-row">
+          <span class="slider-label-inline">肤色</span>
+          <div id="skinToneSwatches" class="skin-swatches"></div>
+        </div>
+      </div>
+
+      <!-- Upper Half: Parametric Mannequin Stage -->
+      <div class="mannequin-stage-wrap">
+        <div id="mannequinStage" class="mannequin-stage">
+          <div id="mannequinSvgHost" class="mannequin-svg-host"></div>
+          <div id="garmentLayersHost" class="garment-layers-host"></div>
+        </div>
+
+        <!-- Stage Quick Action Pills -->
+        <div class="stage-floating-actions">
+          <button type="button" id="btnRandomOutfit" class="stage-action-btn">🎲 随机搭配</button>
+          <button type="button" id="btnSaveOOTD" class="stage-action-btn primary">📸 保存 OOTD</button>
+        </div>
+
+        <!-- Active Garment Micro-Adjust Bar -->
+        <div id="layerAdjustBar" class="layer-adjust-bar">
+          <span id="activeLayerName" class="layer-tag">上衣</span>
+          <input type="range" id="layerScaleSlider" min="55" max="185" step="1" value="100" aria-label="缩放大小" />
+          <span id="layerScaleVal" class="scale-val">100%</span>
+          <button type="button" id="btnResetLayer" class="mini-pill">复位</button>
+          <button type="button" id="btnRemoveLayer" class="mini-pill danger">脱下</button>
+        </div>
+      </div>
+
+      <!-- Lower Half: Layered Outfit Drawer -->
+      <div class="tryon-drawer">
+        <div class="drawer-tabs" role="tablist">
+          <button type="button" class="drawer-tab active" data-tryon-slot="top">内搭/上衣</button>
+          <button type="button" class="drawer-tab" data-tryon-slot="outerwear">外套</button>
+          <button type="button" class="drawer-tab" data-tryon-slot="bottom">下装</button>
+          <button type="button" class="drawer-tab" data-tryon-slot="shoes">鞋子</button>
+          <button type="button" class="drawer-tab" data-tryon-slot="accessory">配饰</button>
+        </div>
+        <div id="tryonDrawerGrid" class="drawer-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 穿搭日历与衣橱统计 ==================== -->
+    <section class="tab-view" data-tab-view="stats" aria-label="穿搭日历与衣橱统计">
+      <header class="ios-header">
+        <div class="header-left">
+          <h1>穿搭与统计</h1>
+        </div>
+      </header>
+
+      <div class="scroll-body stats-body">
+        <!-- Weather Dressing Assistant -->
+        <div class="ios-card">
+          <div class="card-head">
+            <h2>🌤️ 城市天气穿衣参考</h2>
+            <button type="button" id="btnRefreshWeatherRec" class="link-btn">换一套</button>
+          </div>
+          <div class="weather-controls">
+            <select id="weatherCitySelect" class="ios-select" aria-label="选择城市">
+              <option value="广州" selected>广州</option>
+              <option value="深圳">深圳</option>
+              <option value="上海">上海</option>
+              <option value="北京">北京</option>
+              <option value="杭州">杭州</option>
+              <option value="成都">成都</option>
+            </select>
+            <select id="weatherTempSelect" class="ios-select" aria-label="选择温度区间">
+              <option value="<10°C">&lt; 10°C 寒冷</option>
+              <option value="10-18°C">10–18°C 微凉</option>
+              <option value="18-25°C">18–25°C 舒适</option>
+              <option value="25-30°C" selected>25–30°C 温暖</option>
+              <option value=">30°C">&gt; 30°C 炎热</option>
+            </select>
+          </div>
+          <p id="weatherAdviceText" class="weather-advice"></p>
+          <div id="weatherRecItems" class="weather-rec-box"></div>
+        </div>
+
+        <!-- OOTD Calendar Wall -->
+        <div class="ios-card">
+          <div class="card-head">
+            <h2>📅 穿搭日历 (OOTD)</h2>
+          </div>
+          <div id="ootdWall" class="ootd-wall"></div>
+        </div>
+
+        <!-- Summary KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">衣橱总数</span>
+            <strong id="kpiTotalItems" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">衣橱总值</span>
+            <strong id="kpiTotalValue" class="kpi-value">¥0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">累计穿着</span>
+            <strong id="kpiTotalWears" class="kpi-value">0</strong>
+          </div>
+        </div>
+
+        <!-- Charts -->
+        <div class="ios-card">
+          <div class="card-head">
+            <h2>📊 品类与色系分布</h2>
+          </div>
+          <div id="chartOfflineHint" class="mini-empty" style="display:none;">
+            图表库未加载（离线首次打开），联网刷新一次后即可离线查看图表。
+          </div>
+          <div class="charts-grid">
+            <div class="chart-box">
+              <h3>品类占比</h3>
+              <div class="canvas-wrap"><canvas id="categoryChart"></canvas></div>
+            </div>
+            <div class="chart-box">
+              <h3>色系分布</h3>
+              <div class="canvas-wrap"><canvas id="colorChart"></canvas></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top 5 Lowest CPW -->
+        <div class="ios-card">
+          <div class="card-head">
+            <h2>🏆 单次穿着成本 (CPW) 最低 Top 5</h2>
+          </div>
+          <div id="cpwTopList" class="stat-list"></div>
+        </div>
+
+        <!-- >180 Days Idle Alert -->
+        <div class="ios-card">
+          <div class="card-head">
+            <h2>⏰ 闲置衣物提醒 (&gt;180 天未穿)</h2>
+            <span id="idleCountBadge" class="count-badge">0 件</span>
+          </div>
+          <div id="idleItemsList" class="stat-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Native iOS Bottom Tab Bar ==================== -->
+    <nav class="ios-tab-bar" aria-label="主导航">
+      <button type="button" class="tab-bar-btn active" data-tab="wardrobe">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4a2 2 0 1 1 2 2c0 1.2-2 1.5-2 3"/>
+          <path d="M12 9L3 15.5a1.2 1.2 0 0 0 .7 2.2h16.6a1.2 1.2 0 0 0 .7-2.2L12 9z"/>
+        </svg>
+        <span>我的衣橱</span>
+      </button>
+
+      <button type="button" class="tab-bar-btn" data-tab="tryon">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="5" r="2.5"/>
+          <path d="M8 10.5l4-1.5 4 1.5 1.5 5-2.5.5-.8-3v8h-4.4v-8l-.8 3-2.5-.5 1.5-5z"/>
+        </svg>
+        <span>模特试穿</span>
+      </button>
+
+      <button type="button" class="tab-bar-btn" data-tab="stats">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="17" rx="2.5"/>
+          <line x1="16" y1="2" x2="16" y2="6"/>
+          <line x1="8" y1="2" x2="8" y2="6"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+          <path d="M8 16v-2m4 2v-4m4 4v-3"/>
+        </svg>
+        <span>穿搭统计</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== MODAL 1: 拍照/选图入库 ==================== -->
+  <div id="addGarmentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="添加衣物">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>衣物入库</h3>
+        <button type="button" id="closeAddModalBtn" class="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Hidden File Inputs -->
+        <input type="file" id="cameraFileInput" accept="image/*" capture="environment" hidden />
+        <input type="file" id="albumFileInput" accept="image/*" hidden />
+
+        <!-- Preview Stage -->
+        <div class="upload-preview-box">
+          <img id="addPreviewImg" alt="衣物预览" style="display:none;" />
+          <div id="addPreviewPlaceholder" class="upload-placeholder">
+            <span>📷</span>
+            <p>拍照或从相册选择衣物</p>
+            <small>将自动在手机本地抠除背景并识别主色调</small>
+          </div>
+        </div>
+
+        <!-- Fast Fallback Switch -->
+        <label class="ios-switch-row">
+          <div>
+            <strong>跳过抠图 / 极速原图压缩</strong>
+            <small>老款手机或离线时开启，处理更快不卡顿</small>
+          </div>
+          <input type="checkbox" id="skipBgRemovalToggle" class="ios-switch" />
+        </label>
+
+        <!-- Camera / Album Big Buttons -->
+        <div class="dual-btn-row">
+          <button type="button" id="btnTriggerCamera" class="btn-primary">📷 立即拍照</button>
+          <button type="button" id="btnTriggerAlbum" class="btn-secondary">🖼️ 相册选图</button>
+        </div>
+
+        <!-- Progress Bar -->
+        <div id="processProgressWrap" class="progress-wrap">
+          <div class="progress-track"><div id="processProgressBar" class="progress-fill"></div></div>
+          <span id="processProgressText" class="progress-text">准备中...</span>
+        </div>
+
+        <!-- Auto-detected Color Badge -->
+        <div id="detectedColorBadge" class="detected-color-badge">
+          <span id="detectedColorSwatch" class="color-dot large"></span>
+          <span id="detectedColorLabel">K-Means 自动识色</span>
+        </div>
+
+        <!-- Name & Price -->
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="addNameInput">单品名称（选填）</label>
+            <input type="text" id="addNameInput" class="ios-input" placeholder="如：白色棉T恤" />
+          </div>
+          <div class="form-field">
+            <label for="addPriceInput">购入价格 (¥)</label>
+            <input type="number" id="addPriceInput" class="ios-input" inputmode="decimal" placeholder="299" />
+          </div>
+        </div>
+
+        <!-- Quick Tap Category -->
+        <div class="form-field">
+          <label>一键确认品类</label>
+          <div id="addCategoryBtns" class="choice-grid"></div>
+        </div>
+
+        <!-- Quick Tap Seasons -->
+        <div class="form-field">
+          <label>适用季节（可多选）</label>
+          <div id="addSeasonBtns" class="choice-grid cols-4"></div>
+        </div>
+
+        <!-- Color Family Override -->
+        <div class="form-field">
+          <label>主色调分类（自动识别，可微调）</label>
+          <div id="addColorBtns" class="choice-grid"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="saveGarmentBtn" class="btn-primary full-width large">确认入库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: 单品详情与编辑 ==================== -->
+  <div id="editItemModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑衣物">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>单品详情</h3>
+        <button type="button" id="closeEditModalBtn" class="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="edit-hero">
+          <img id="editItemImg" alt="单品图片" />
+          <div class="edit-hero-stats">
+            <div><span>累计穿着</span><strong id="editWearCountVal">0 次</strong></div>
+            <div><span>上次穿着</span><strong id="editLastWornVal">尚未穿过</strong></div>
+            <button type="button" id="btnEditWearPlus" class="btn-primary small">+1 今日穿过</button>
+            <button type="button" id="btnTryEditItem" class="btn-secondary small">✨ 去试穿</button>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="editNameInput">名称</label>
+            <input type="text" id="editNameInput" class="ios-input" />
+          </div>
+          <div class="form-field">
+            <label for="editPriceInput">价格 (¥)</label>
+            <input type="number" id="editPriceInput" class="ios-input" inputmode="decimal" />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="editCategorySelect">品类</label>
+            <select id="editCategorySelect" class="ios-select">
+              <option value="上衣">上衣</option>
+              <option value="外套">外套</option>
+              <option value="裤装">裤装</option>
+              <option value="半身裙">半身裙</option>
+              <option value="鞋履">鞋履</option>
+              <option value="配饰">配饰</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="editColorSelect">色系</label>
+            <select id="editColorSelect" class="ios-select">
+              <option value="黑白灰">黑白灰</option>
+              <option value="大地色">大地色</option>
+              <option value="蓝色系">蓝色系</option>
+              <option value="红色系">红色系</option>
+              <option value="绿色系">绿色系</option>
+              <option value="黄色系">黄色系</option>
+              <option value="粉紫色">粉紫色</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>适用季节</label>
+          <div class="season-checks">
+            <label><input type="checkbox" data-edit-season="春" /> 春季</label>
+            <label><input type="checkbox" data-edit-season="夏" /> 夏季</label>
+            <label><input type="checkbox" data-edit-season="秋" /> 秋季</label>
+            <label><input type="checkbox" data-edit-season="冬" /> 冬季</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer dual">
+        <button type="button" id="btnDeleteEditItem" class="btn-danger">删除</button>
+        <button type="button" id="btnSaveEditItem" class="btn-primary flex-1">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: 保存今日穿搭 (OOTD) ==================== -->
+  <div id="saveOotdModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="保存穿搭">
+    <div class="modal-sheet compact">
+      <div class="modal-header">
+        <h3>保存为今日穿搭 (OOTD)</h3>
+        <button type="button" id="closeOotdModalBtn" class="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label for="ootdNameInput">搭配标题（选填）</label>
+          <input type="text" id="ootdNameInput" class="ios-input" placeholder="例如：广州周末简约通勤风" />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="ootdDateInput">穿搭日期</label>
+            <input type="date" id="ootdDateInput" class="ios-input" />
+          </div>
+          <div class="form-field">
+            <label for="ootdCitySelect">城市</label>
+            <select id="ootdCitySelect" class="ios-select">
+              <option value="广州" selected>广州</option>
+              <option value="深圳">深圳</option>
+              <option value="上海">上海</option>
+              <option value="北京">北京</option>
+              <option value="杭州">杭州</option>
+              <option value="成都">成都</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="ootdTempSelect">体感温度</label>
+          <select id="ootdTempSelect" class="ios-select">
+            <option value="<10°C">&lt; 10°C 寒冷</option>
+            <option value="10-18°C">10–18°C 微凉</option>
+            <option value="18-25°C" selected>18–25°C 舒适</option>
+            <option value="25-30°C">25–30°C 温暖</option>
+            <option value=">30°C">&gt; 30°C 炎热</option>
+          </select>
+        </div>
+        <label class="ios-switch-row">
+          <div>
+            <strong>同步为身上单品记录“穿过 +1”</strong>
+            <small>自动更新穿着次数与 CPW 统计</small>
+          </div>
+          <input type="checkbox" id="ootdMarkWornCheck" class="ios-switch" checked />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirmSaveOotdBtn" class="btn-primary full-width large">确认保存 OOTD</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: 数据导出/导入备份 ==================== -->
+  <div id="backupModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="数据备份">
+    <div class="modal-sheet compact">
+      <div class="modal-header">
+        <h3>数据备份与恢复</h3>
+        <button type="button" id="closeBackupModalBtn" class="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="backupStorageInfo" class="backup-info">正在统计本地 IndexedDB 存储空间...</p>
+        <div class="ios-notice">
+          <strong>iPhone 防丢提醒</strong>：清理 Safari 网站数据可能会清空本地 IndexedDB，建议每月导出一次 JSON 备份文件并保存到「文件 / iCloud 云盘」。
+        </div>
+        <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
+        <div class="backup-btn-stack">
+          <button type="button" id="btnExportJson" class="btn-primary full-width large">📤 导出衣橱备份 (JSON)</button>
+          <button type="button" id="btnImportJson" class="btn-secondary full-width large">📥 从 JSON 文件恢复</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="appToast" class="app-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
